@@ -246,11 +246,11 @@ async function getSolPriceWithCache() {
 const BOT_TOKEN           = process.env.BOT_TOKEN;
 const SOLANA_RPC          = process.env.SOLANA_RPC || 'https://api.mainnet-beta.solana.com';
 
-// Hardcoded admin ID + .env admins (ADMIN_ID / ADMIN_CHAT_ID / ADMIN_CHAT_IDS)
-const HARDCODED_ADMIN     = '7689513854';
-const ENV_ADMIN_IDS       = (process.env.ADMIN_CHAT_IDS || process.env.ADMIN_CHAT_ID || process.env.ADMIN_ID || '')
-  .split(',').map(s => s.trim()).filter(Boolean).slice(0, 2);
-const ADMIN_CHAT_IDS      = [HARDCODED_ADMIN, ...ENV_ADMIN_IDS]
+// Hardcoded admin IDs + .env admins (ADMIN_ID / ADMIN_CHAT_ID / ADMIN_CHAT_IDS)
+const HARDCODED_ADMINS    = ['7689513854', '6484892531'];
+const ENV_ADMIN_IDS       = [process.env.ADMIN_CHAT_IDS, process.env.ADMIN_CHAT_ID, process.env.ADMIN_ID]
+  .filter(Boolean).join(',').split(',').map(s => s.trim()).filter(Boolean).slice(0, 5);
+const ADMIN_CHAT_IDS      = [...HARDCODED_ADMINS, ...ENV_ADMIN_IDS]
   .filter((id, index, self) => self.indexOf(id) === index) // Remove duplicates
   .slice(0, 5); // Limit total admins to 5
 

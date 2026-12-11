@@ -33,7 +33,7 @@ See `.env.example`. Important vars:
 | Variable | Purpose |
 |---|---|
 | `BOT_TOKEN` | Telegram bot token (**required**, never commit) |
-| `ADMIN_ID` / `ADMIN_CHAT_IDS` | Extra admin Telegram IDs (hardcoded admin `7689513854` is always included) |
+| `ADMIN_ID` / `ADMIN_CHAT_IDS` | Extra admin Telegram IDs, comma-separated and merged (default admins `7689513854` and `6484892531` are always included) |
 | `SOLANA_RPC` / `SOLANA_WS` | HTTP / websocket RPC |
 | `REDIS_URL` | Optional Redis for persistent sessions |
 | `COMMISSION_WALLET` / `COMMISSION_PERCENTAGE` | Optional trade commission |
@@ -56,7 +56,7 @@ node --check bot.js snipe.js lib/features.js
 
 ## Deploy notes (e.g. Railway / Render)
 
-1. Set `BOT_TOKEN`, `ADMIN_ID=7689513854`, and a reliable `SOLANA_RPC` (and ideally `SOLANA_WS` + `REDIS_URL`).
+1. Set `BOT_TOKEN`, `ADMIN_CHAT_IDS=7689513854,6484892531`, and a reliable `SOLANA_RPC` (and ideally `SOLANA_WS` + `REDIS_URL`).
 2. Expose `PORT` (health check server listens on `process.env.PORT || 3000`).
 3. Optional: `KEEPALIVE_URL` / `RENDER_EXTERNAL_URL` for free-tier keep-alive pings.
 4. Never commit `.env`.
