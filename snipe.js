@@ -1266,17 +1266,9 @@ async function showMainMenu(ctx, edit = false) {
     }
     
     const message = `👋 *Quantum Pepe*\n\n*Your AI Trading Assistant on Solana* ⚡\n━━━━━━━━━━━━━━━━━━━━━━━\n🚨 Real-time pump detection\n💳 Instant wallet alerts\n🎯 Auto TP/SL management\n🤖 Smart trade execution${feeNote}\n━━━━━━━━━━━━━━━━━━━━━━━\n📊 Today PNL: ${pnlEmoji} ${pnlSign}$${Math.abs(todayPnl).toFixed(2)}\n\n${walletInfo}\n\nPaste a Solana contract address to analyze`;
-    const keyboard = Markup.inlineKeyboard([
-      [Markup.button.callback('💼 Wallet', 'menu_wallet')],
-      [Markup.button.callback('📊 Positions', 'menu_positions'), Markup.button.callback('🚀 Buy', 'menu_buy')],
-      [Markup.button.callback('💸 Sell', 'menu_sell'), Markup.button.callback('🎯 Sniper (TP/SL)', 'menu_sniper')],
-      [Markup.button.callback('📜 Trade History', 'menu_history'), Markup.button.callback('📈 PNL Report', 'menu_pnl_report')],
-      [Markup.button.callback('👥 Copy Trade', 'menu_copytrade'), Markup.button.callback('🆕 Launches', 'menu_launches')],
-      [Markup.button.callback('🔔 Price Alerts', 'menu_alerts'), Markup.button.callback('🛡️ Safety', 'menu_safety')],
-      [Markup.button.callback('⚙️ Settings', 'menu_settings'), Markup.button.callback('🎁 Referrals', 'menu_referrals')],
-      [Markup.button.callback('🎁 Rewards', 'menu_rewards'), Markup.button.callback('❓ Help', 'menu_help')],
-      [Markup.button.callback('🔄 Refresh', 'refresh_main')]
-    ]);
+    const keyboard = Markup.inlineKeyboard(
+      F.MAIN_MENU_LAYOUT.map(row => row.map(([label, cb]) => Markup.button.callback(label, cb)))
+    );
     try {
       if (edit && ctx.callbackQuery) await ctx.editMessageText(message, { parse_mode:'Markdown', ...keyboard });
       else                           await ctx.reply(message, { parse_mode:'Markdown', ...keyboard });
@@ -1486,6 +1478,10 @@ async function showSettingsMenu(ctx, edit = false) {
   const kb  = Markup.inlineKeyboard([
     [Markup.button.callback(`Slippage: ${slippage}%`, 'settings_slippage'), Markup.button.callback(`Fee: ${priorityFee}`, 'settings_fee')],
     [Markup.button.callback(notifications?'🔔 Notifs: ON':'🔕 Notifs: OFF', 'settings_notifications')],
+    [Markup.button.callback('💼 Wallet', 'menu_wallet'), Markup.button.callback('🛡️ Safety', 'menu_safety')],
+    [Markup.button.callback('📜 Trade History', 'menu_history'), Markup.button.callback('📈 PNL Report', 'menu_pnl_report')],
+    [Markup.button.callback('🎁 Referrals', 'menu_referrals'), Markup.button.callback('🆕 Launches', 'menu_launches')],
+    [Markup.button.callback('🔔 Price Alerts', 'menu_alerts')],
     [Markup.button.callback('« Back', 'back_main')]
   ]);
   if (edit) await ctx.editMessageText(msg, { parse_mode:'Markdown', ...kb }); else await ctx.reply(msg, { parse_mode:'Markdown', ...kb });
@@ -1885,6 +1881,8 @@ bot.action('setsell_custom', async (ctx) => {
 bot.action(/^track_(.+)$/, async (ctx) => {
   const addr    = ctx.match[1];
   const session = await getSession(ctx.from.id);
+  const wlRes = F.addToWatchlist(session.watchlist || [], addr);
+  if (wlRes.ok) session.watchlist = wlRes.watchlist;
   if (!session.trackedTokens.includes(addr)) {
     session.trackedTokens.push(addr);
     await saveSession(ctx.from.id, session);
@@ -2791,6 +2789,156 @@ async function sendSafetyReport(ctx, mint) {
   catch { await ctx.reply(text.replace(/[*_`]/g, ''), kb); }
 }
 
+// ============================================
+// MAIN MENU: NEW 6-ROW BUTTONS (DCA, Trenches, Watchlist, Withdraw)
+// ============================================
+async function showDcaMenu(ctx, edit = false) {
+  const session = await getSession(ctx.from.id);
+  const orders  = session.dcaOrders || [];
+  const lines = orders.slice(0, 20).map((o, i) =>
+    `${i + 1}. \`${shortenAddress(o.token)}\` — ${o.amount} SOL every ${o.interval}min · ${o.ordersRemaining ?? o.numOrders}/${o.numOrders} left`);
+  const msg = `📈 *DCA Orders*\n\n${lines.length ? lines.join('\n') : '_No DCA orders yet._'}\n\n*Create:* paste a token contract address → tap 📈 *DCA* → send \`[amount_sol] [interval_minutes] [num_orders]\``;
+  const rows = [];
+  orders.slice(0, 10).forEach((o, i) => rows.push([
+    Markup.button.callback(`📊 ${i + 1}. ${shortenAddress(o.token)}`, `refresh_${o.token}`),
+    Markup.button.callback(`🗑️ Cancel #${i + 1}`, `dcacancel_${i}`)
+  ]));
+  rows.push([Markup.button.callback('🚀 Buy a token', 'menu_buy')]);
+  rows.push([Markup.button.callback('🔄 Refresh', 'menu_dca'), Markup.button.callback('« Back', 'back_main')]);
+  await editOrReply(ctx, edit, msg, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(rows) });
+}
+
+async function showWithdrawMenu(ctx, edit = false) {
+  const session = await getSession(ctx.from.id);
+  const active  = getActiveWallet(session);
+  if (!active) {
+    await editOrReply(ctx, edit, '📤 *Withdraw*\n\n❌ No wallet connected. Create or import a wallet first.', {
+      parse_mode: 'Markdown',
+      ...Markup.inlineKeyboard([[Markup.button.callback('💼 Connect Wallet', 'menu_wallet')], [Markup.button.callback('« Back', 'back_main')]])
+    });
+    return;
+  }
+  let bal = null;
+  try { bal = await getBalanceWithFallback(active.publicKey); } catch { /* ignore */ }
+  const msg = `📤 *Withdraw*\n\n💼 Wallet ${session.activeWalletIndex + 1}/${session.wallets.length}: \`${active.publicKey}\`\n💰 Balance: ${bal === null ? 'Loading…' : bal.toFixed(4) + ' SOL'}\n\nChoose what to withdraw:`;
+  const kb = Markup.inlineKeyboard([
+    [Markup.button.callback('💎 Withdraw SOL', 'transfer_sol'), Markup.button.callback('🪙 Withdraw Token', 'transfer_token')],
+    [Markup.button.callback('💼 Manage Wallets', 'menu_wallet')],
+    [Markup.button.callback('🔄 Refresh', 'menu_withdraw'), Markup.button.callback('« Back', 'back_main')]
+  ]);
+  await editOrReply(ctx, edit, msg, { parse_mode: 'Markdown', ...kb });
+}
+
+// ---------- Watchlist ----------
+async function showWatchlistMenu(ctx, edit = false) {
+  const s  = await getSession(ctx.from.id);
+  const wl = s.watchlist || [];
+  let prices = new Map();
+  try { prices = await fetchPricesBatch(wl.map(w => w.address)); } catch { /* ignore */ }
+  const lines = wl.slice(0, F.WATCHLIST_MAX).map((w, i) => {
+    const p = prices.get(w.address);
+    return `${i + 1}. ⭐ *${F.mdSafe(w.symbol || shortenAddress(w.address))}*${p ? ` · $${formatTokenPrice(p)}` : ''}\n   \`${w.address}\``;
+  });
+  const msg = `⭐ *Watchlist*\n\n${lines.length ? lines.join('\n') : '_No tokens watched yet._'}\n\n${wl.length}/${F.WATCHLIST_MAX} tokens · Tap a token to analyze & trade it.`;
+  const rows = [[Markup.button.callback('➕ Add Token', 'wl_add'), Markup.button.callback('🔔 Price Alerts', 'menu_alerts')]];
+  wl.slice(0, 10).forEach((w, i) => rows.push([
+    Markup.button.callback(`📊 ${i + 1}. ${w.symbol || shortenAddress(w.address)}`.slice(0, 40), `refresh_${w.address}`),
+    Markup.button.callback('🗑️ Remove', `wl_rm_${i}`)
+  ]));
+  if (wl.length) rows.push([Markup.button.callback('🧹 Clear watchlist', 'wl_clear')]);
+  rows.push([Markup.button.callback('🔄 Refresh', 'menu_watchlist'), Markup.button.callback('« Back', 'back_main')]);
+  await editOrReply(ctx, edit, msg, { parse_mode: 'Markdown', ...Markup.inlineKeyboard(rows) });
+}
+
+async function addWatchlistToken(ctx, address) {
+  const s = await getSession(ctx.from.id);
+  let symbol = '';
+  try { const pair = await fetchTokenData(address); symbol = pair?.baseToken?.symbol || ''; } catch { /* ignore */ }
+  const res = F.addToWatchlist(s.watchlist || [], address, symbol);
+  if (res.ok) { s.watchlist = res.watchlist; await saveSession(ctx.from.id, s); }
+  return res;
+}
+
+// ---------- Trenches ----------
+const trenchesCache = { trending: { at: 0, pairs: [] }, new: { at: 0, pairs: [] } };
+async function fetchTrenches(tab) {
+  const c = trenchesCache[tab];
+  if (c && Date.now() - c.at < 60000 && c.pairs.length) return c.pairs;
+  const url = tab === 'new' ? 'https://api.dexscreener.com/token-profiles/latest/v1' : 'https://api.dexscreener.com/token-boosts/top/v1';
+  const r = await fetchWithTimeout(url, {}, 8000);
+  if (!r.ok) throw new Error(`DexScreener ${r.status}`);
+  const mints = F.pickSolanaMints(await r.json(), 10);
+  let pairs = [];
+  if (mints.length) {
+    const r2 = await fetchWithTimeout(`https://api.dexscreener.com/tokens/v1/solana/${mints.join(',')}`, {}, 8000);
+    if (r2.ok) pairs = F.bestPairsByMint(await r2.json(), mints);
+  }
+  if (c) { c.at = Date.now(); c.pairs = pairs; }
+  return pairs;
+}
+
+async function showTrenchesMenu(ctx, edit = false, tab = 'trending') {
+  tab = tab === 'new' ? 'new' : 'trending';
+  let pairs = [], err = '';
+  try { pairs = await fetchTrenches(tab); } catch (e) { err = e.message; }
+  const title = tab === 'new' ? '🆕 New Solana tokens' : '🔥 Trending Solana tokens';
+  const lines = pairs.map((p, i) => {
+    const ch = p.priceChange?.h24;
+    const chStr = typeof ch === 'number' ? ` · ${ch >= 0 ? '🟢' : '🔴'} ${ch >= 0 ? '+' : ''}${ch.toFixed(1)}%` : '';
+    return `${i + 1}. *${F.mdSafe(p.baseToken?.symbol || '?')}*${p.baseToken?.name ? ` (${F.mdSafe(String(p.baseToken.name).slice(0, 24))})` : ''}\n   💵 $${formatTokenPrice(parseFloat(p.priceUsd) || 0)} · MC ${F.compactUsd(p.marketCap || p.fdv)} · Liq ${F.compactUsd(p.liquidity?.usd)} · Vol24h ${F.compactUsd(p.volume?.h24)}${chStr}\n   \`${p.baseToken?.address}\``;
+  });
+  const body = err ? `⚠️ Could not load feed: ${F.mdSafe(err)}` : (lines.length ? lines.join('\n') : '_No tokens found right now._');
+  const msg = `🕳️ *Trenches*\n\n${title} (DexScreener)\n\n${body}\n\n⚠️ _New/trending tokens are high risk. Tap a number to analyze, run 🛡️ safety and trade._`;
+  const rows = [[
+    Markup.button.callback(`${tab === 'trending' ? '✅ ' : ''}🔥 Trending`, 'trenches_trending'),
+    Markup.button.callback(`${tab === 'new' ? '✅ ' : ''}🆕 New`, 'trenches_new')
+  ]];
+  const nums = pairs.slice(0, 10).map((p, i) => Markup.button.callback(`${i + 1}. ${(p.baseToken?.symbol || '?').slice(0, 10)}`, `refresh_${p.baseToken.address}`));
+  for (let i = 0; i < nums.length; i += 5) rows.push(nums.slice(i, i + 5));
+  rows.push([Markup.button.callback('🚀 pump.fun Launches', 'menu_launches'), Markup.button.callback('🛡️ Safety', 'menu_safety')]);
+  rows.push([Markup.button.callback('🔄 Refresh', `trenches_${tab}`), Markup.button.callback('« Back', 'back_main')]);
+  await editOrReply(ctx, edit, msg, { parse_mode: 'Markdown', disable_web_page_preview: true, ...Markup.inlineKeyboard(rows) });
+}
+
+bot.command('dca',       async (ctx) => { try { await showDcaMenu(ctx); }       catch (e) { console.error(e); } });
+bot.command('watchlist', async (ctx) => { try { await showWatchlistMenu(ctx); } catch (e) { console.error(e); } });
+bot.command('trenches',  async (ctx) => { try { await showTrenchesMenu(ctx); }  catch (e) { console.error(e); } });
+bot.command('withdraw',  async (ctx) => { try { await showWithdrawMenu(ctx); }  catch (e) { console.error(e); } });
+
+bot.action('menu_dca',      async (ctx) => { await ctx.answerCbQuery(); await showDcaMenu(ctx, true); });
+bot.action(/^dcacancel_(\d+)$/, async (ctx) => {
+  const s = await getSession(ctx.from.id);
+  const i = parseInt(ctx.match[1]);
+  if (Array.isArray(s.dcaOrders) && i >= 0 && i < s.dcaOrders.length) { s.dcaOrders.splice(i, 1); await saveSession(ctx.from.id, s); await ctx.answerCbQuery('🗑️ DCA order cancelled'); }
+  else await ctx.answerCbQuery('Order not found');
+  await showDcaMenu(ctx, true);
+});
+bot.action('menu_withdraw', async (ctx) => { await ctx.answerCbQuery(); await showWithdrawMenu(ctx, true); });
+bot.action('menu_watchlist', async (ctx) => { await ctx.answerCbQuery(); await showWatchlistMenu(ctx, true); });
+bot.action('wl_add', async (ctx) => {
+  await ctx.answerCbQuery();
+  const s = await getSession(ctx.from.id);
+  s.state = 'AWAITING_WATCHLIST_TOKEN';
+  await saveSession(ctx.from.id, s);
+  await ctx.reply('⭐ Send the Solana token contract address to add to your watchlist:', Markup.inlineKeyboard([[Markup.button.callback('❌ Cancel', 'menu_watchlist')]]));
+});
+bot.action(/^wl_rm_(\d+)$/, async (ctx) => {
+  const s = await getSession(ctx.from.id);
+  const res = F.removeFromWatchlist(s.watchlist || [], parseInt(ctx.match[1]));
+  if (res.ok) { s.watchlist = res.watchlist; await saveSession(ctx.from.id, s); }
+  await ctx.answerCbQuery(res.ok ? '🗑️ Removed' : 'Not found');
+  await showWatchlistMenu(ctx, true);
+});
+bot.action('wl_clear', async (ctx) => {
+  const s = await getSession(ctx.from.id);
+  s.watchlist = []; await saveSession(ctx.from.id, s);
+  await ctx.answerCbQuery('🧹 Watchlist cleared');
+  await showWatchlistMenu(ctx, true);
+});
+bot.action('menu_trenches',     async (ctx) => { await ctx.answerCbQuery(); await showTrenchesMenu(ctx, true, 'trending'); });
+bot.action('trenches_trending', async (ctx) => { await ctx.answerCbQuery('Refreshing…'); await showTrenchesMenu(ctx, true, 'trending'); });
+bot.action('trenches_new',      async (ctx) => { await ctx.answerCbQuery('Refreshing…'); await showTrenchesMenu(ctx, true, 'new'); });
+
 // ---------- COMMANDS ----------
 bot.command('copy',      async (ctx) => { try { await showCopyTradeMenu(ctx); } catch (e) { console.error(e); } });
 bot.command('launches',  async (ctx) => { try { await showLaunchMenu(ctx); }    catch (e) { console.error(e); } });
@@ -3083,6 +3231,14 @@ async function handleFeatureTextState(ctx, session, text) {
     const r = await addPriceAlert(uid, token, text);
     if (r.error) { await ctx.reply('❌ ' + r.error); return true; }
     await ctx.reply(`✅ Alert set: ${F.describeAlert(r.alert)}${r.current ? ` (now $${formatTokenPrice(r.current)})` : ''}`, Markup.inlineKeyboard([[Markup.button.callback('🔔 My Alerts', 'menu_alerts')], [Markup.button.callback('« Main', 'back_main')]]));
+    return true;
+  }
+
+  if (st === 'AWAITING_WATCHLIST_TOKEN') {
+    session.state = null; await saveSession(uid, session);
+    if (!isSolanaAddress(text)) { await ctx.reply('❌ Invalid token address.', Markup.inlineKeyboard([[Markup.button.callback('« Watchlist', 'menu_watchlist')]])); return true; }
+    const res = await addWatchlistToken(ctx, text);
+    await ctx.reply(res.ok ? '✅ Added to watchlist: \`' + text + '\`' : '❌ ' + res.error, { parse_mode: 'Markdown', ...Markup.inlineKeyboard([[Markup.button.callback('⭐ Watchlist', 'menu_watchlist')], [Markup.button.callback('« Main', 'back_main')]]) });
     return true;
   }
 
